@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>JY Trading Terminal</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="brand-mark">JY</div><div><strong>JY Trading Terminal</strong><small>Personal market workspace</small></div></div>
+    <div class="top-actions"><span id="connectionStatus" class="status">Demo mode</span><button id="settingsBtn" class="btn secondary">Data settings</button></div>
+  </header>
+  <main class="shell">
+    <section class="toolbar panel">
+      <div class="symbol-entry"><label for="symbolInput">Symbol</label><input id="symbolInput" value="AAPL" maxlength="20" autocomplete="off"/><button id="loadBtn" class="btn primary">Load chart</button></div>
+      <div class="range-entry"><label for="rangeSelect">History</label><select id="rangeSelect"><option value="365">1 year</option><option value="730">2 years</option><option value="1825" selected>5 years</option><option value="max">Maximum available</option></select></div>
+      <div class="toolbar-note">Daily candles · US equities · End-of-day / provider-dependent data</div>
+    </section>
+
+    <section class="workspace">
+      <aside class="sidebar panel">
+        <div class="section-heading"><h2>Watchlist</h2><button id="addSymbolBtn" class="icon-btn" title="Add symbol">+</button></div>
+        <div id="watchlist" class="watchlist"></div>
+        <div class="side-divider"></div>
+        <h2>Indicators</h2>
+        <div class="indicator-list">
+          <label><input type="checkbox" data-indicator="ma10" checked> MA 10</label>
+          <label><input type="checkbox" data-indicator="ma20" checked> MA 20</label>
+          <label><input type="checkbox" data-indicator="ma40" checked> MA 40</label>
+          <label><input type="checkbox" data-indicator="ma50"> MA 50</label>
+          <label><input type="checkbox" data-indicator="ma100"> MA 100</label>
+          <label><input type="checkbox" data-indicator="ma200" checked> MA 200</label>
+          <label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label>
+        </div>
+        <div class="side-divider"></div>
+        <h2>Quick stats</h2>
+        <div id="quickStats" class="stats-grid"><div><span>RSI (14)</span><b>—</b></div><div><span>ATR (14)</span><b>—</b></div><div><span>ADX (14)</span><b>—</b></div><div><span>52W high</span><b>—</b></div></div>
+      </aside>
+
+      <section class="main-column">
+        <div class="quote-strip panel">
+          <div><span id="quoteSymbol" class="quote-symbol">AAPL</span><span id="quoteName" class="muted">Daily price history</span></div>
+          <div class="quote-numbers"><strong id="lastPrice">—</strong><span id="dayChange" class="muted">—</span></div>
+        </div>
+        <section class="chart-panel panel">
+          <div class="section-heading chart-heading"><div><h2>Price chart</h2><span id="chartMessage" class="muted">Connect a Twelve Data API key or use demo data.</span></div><div class="chart-legend"><span class="legend-candle">● Price</span><span class="legend-ma">— Moving averages</span></div></div>
+          <div id="priceChart" class="price-chart"></div>
+        </section>
+        <section class="chart-panel panel rsi-panel">
+          <div class="section-heading"><h2>RSI (14)</h2><span id="rsiValue" class="muted">—</span></div>
+          <div id="rsiChart" class="rsi-chart"></div>
+        </section>
+        <section class="panel screener-panel">
+          <div class="section-heading"><div><h2>Watchlist screener</h2><span class="muted">Daily indicators calculated locally from downloaded candles</span></div><button id="scanBtn" class="btn secondary">Scan watchlist</button></div>
+          <div class="table-wrap"><table><thead><tr><th>Symbol</th><th>Last close</th><th>RSI 14</th><th>ADX 14</th><th>MA40</th><th>52W high distance</th><th>Signal</th></tr></thead><tbody id="screenerBody"><tr><td colspan="7" class="empty">Click “Scan watchlist” to calculate signals.</td></tr></tbody></table></div>
+          <p class="disclaimer">Signals are screening observations, not trade recommendations. W-pattern detection is not included in this initial build.</p>
+        </section>
+      </section>
+    </section>
+    <footer>JY Trading Terminal · Charts powered by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · Market data subject to provider terms and exchange licensing.</footer>
+  </main>
+
+  <dialog id="settingsDialog" class="settings-dialog">
+    <form method="dialog" id="settingsForm">
+      <div class="section-heading"><h2>Market data settings</h2><button class="icon-btn" value="cancel" aria-label="Close">×</button></div>
+      <p class="muted">Enter your own Twelve Data API key. It is saved only in this browser's local storage and is never written into the GitHub repository.</p>
+      <label class="field-label" for="apiKeyInput">Twelve Data API key</label>
+      <input id="apiKeyInput" type="password" placeholder="Paste API key" autocomplete="off" />
+      <div class="dialog-actions"><button type="button" id="clearKeyBtn" class="btn secondary">Remove key</button><button type="button" id="saveKeyBtn" class="btn primary">Save key</button></div>
+      <div class="notice"><strong>Free-plan note:</strong> the Basic plan currently lists 8 API credits per minute and 800 per day. A time-series request generally consumes credits per symbol. Check your account's current entitlements and the provider's terms before relying on the data.</div>
+      <p class="muted small">API provider: <a href="https://twelvedata.com/" target="_blank" rel="noreferrer">Twelve Data</a> · <a href="https://twelvedata.com/docs" target="_blank" rel="noreferrer">API documentation</a></p>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
