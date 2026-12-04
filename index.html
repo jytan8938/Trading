@@ -26,16 +26,10 @@
         <div class="section-heading"><h2>Watchlist</h2><button id="addSymbolBtn" class="icon-btn" title="Add symbol">+</button></div>
         <div id="watchlist" class="watchlist"></div>
         <div class="side-divider"></div>
-        <h2>Indicators</h2>
-        <div class="indicator-list">
-          <label><input type="checkbox" data-indicator="ma10" checked> MA 10</label>
-          <label><input type="checkbox" data-indicator="ma20" checked> MA 20</label>
-          <label><input type="checkbox" data-indicator="ma40" checked> MA 40</label>
-          <label><input type="checkbox" data-indicator="ma50"> MA 50</label>
-          <label><input type="checkbox" data-indicator="ma100"> MA 100</label>
-          <label><input type="checkbox" data-indicator="ma200" checked> MA 200</label>
-          <label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label>
-        </div>
+        <div class="section-heading"><h2>Indicators</h2><button id="indicatorSettingsBtn" class="icon-btn" title="Indicator settings">⚙</button></div>
+        <div id="maSummary" class="indicator-list"></div>
+        <div class="side-divider"></div>
+        <label class="toggle-row"><input type="checkbox" id="bbToggle"> Bollinger Bands</label>
         <div class="side-divider"></div>
         <h2>Quick stats</h2>
         <div id="quickStats" class="stats-grid"><div><span>RSI (14)</span><b>—</b></div><div><span>ATR (14)</span><b>—</b></div><div><span>ADX (14)</span><b>—</b></div><div><span>52W high</span><b>—</b></div></div>
@@ -48,10 +42,27 @@
         </div>
         <section class="chart-panel panel">
           <div class="section-heading chart-heading"><div><h2>Price chart</h2><span id="chartMessage" class="muted">Connect a Twelve Data API key or use demo data.</span></div><div class="chart-legend"><span class="legend-candle">● Price</span><span class="legend-ma">— Moving averages</span></div></div>
-          <div id="priceChart" class="price-chart"></div>
+          <div class="drawing-toolbar" id="drawingToolbar">
+            <span>Draw:</span>
+            <button class="tool-btn active" data-tool="cursor">Cursor</button>
+            <button class="tool-btn" data-tool="trend">Trend line</button>
+            <button class="tool-btn" data-tool="horizontal">Horizontal</button>
+            <button class="tool-btn" data-tool="ray">Horizontal ray</button>
+            <button class="tool-btn" data-tool="vertical">Vertical</button>
+            <button class="tool-btn" data-tool="extended">Extended line</button>
+            <button class="tool-btn" data-tool="rectangle">Rectangle</button>
+            <button class="tool-btn" data-tool="channel">Parallel channel</button>
+            <button class="tool-btn" data-tool="freehand">Freehand</button>
+            <button class="tool-btn fib-tool" data-tool="fib">Trend Fib (3 points)</button>
+            <button class="tool-btn" id="undoDrawingBtn">Undo</button>
+            <button class="tool-btn" id="redoDrawingBtn">Redo</button>
+            <button class="tool-btn" id="clearDrawingsBtn">Clear</button>
+          </div>
+          <div id="drawingHint" class="drawing-hint">Select Cursor to interact with the chart.</div>
+          <div id="priceChart" class="price-chart"><canvas id="drawingCanvas"></canvas></div>
         </section>
         <section class="chart-panel panel rsi-panel">
-          <div class="section-heading"><h2>RSI (14)</h2><span id="rsiValue" class="muted">—</span></div>
+          <div class="section-heading"><div><h2 id="rsiTitle">RSI (14) + Average</h2><span id="rsiValue" class="muted">—</span></div><button id="rsiSettingsBtn" class="btn secondary">RSI settings</button></div>
           <div id="rsiChart" class="rsi-chart"></div>
         </section>
         <section class="panel screener-panel">
@@ -63,6 +74,28 @@
     </section>
     <footer>JY Trading Terminal · Charts powered by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · Market data subject to provider terms and exchange licensing.</footer>
   </main>
+
+  <dialog id="indicatorDialog" class="settings-dialog">
+    <form method="dialog" id="indicatorForm">
+      <div class="section-heading"><h2>Moving Average Settings</h2><button class="icon-btn" value="cancel" aria-label="Close">×</button></div>
+      <p class="muted">Configure six independent moving averages. Changes are saved in this browser.</p>
+      <div id="maSettingsRows" class="ma-settings-rows"></div>
+      <div class="dialog-actions"><button type="button" id="resetMaBtn" class="btn secondary">Reset defaults</button><button type="button" id="saveMaBtn" class="btn primary">Apply settings</button></div>
+    </form>
+  </dialog>
+  <dialog id="rsiDialog" class="settings-dialog">
+    <form method="dialog" id="rsiForm">
+      <div class="section-heading"><h2>RSI Settings</h2><button class="icon-btn" value="cancel" aria-label="Close">×</button></div>
+      <div class="settings-grid">
+        <label>RSI Length<input id="rsiLengthInput" type="number" min="2" max="100" value="14"></label>
+        <label>Average Length<input id="rsiAverageInput" type="number" min="1" max="100" value="14"></label>
+        <label>Average Type<select id="rsiAverageType"><option value="sma">SMA</option><option value="ema">EMA</option></select></label>
+        <label>Overbought<input id="rsiOverbought" type="number" min="51" max="99" value="70"></label>
+        <label>Oversold<input id="rsiOversold" type="number" min="1" max="49" value="30"></label>
+      </div>
+      <div class="dialog-actions"><button type="button" id="saveRsiBtn" class="btn primary">Apply settings</button></div>
+    </form>
+  </dialog>
 
   <dialog id="settingsDialog" class="settings-dialog">
     <form method="dialog" id="settingsForm">

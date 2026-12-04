@@ -1,6 +1,6 @@
 /* JY Trading Terminal - client-side starter. No API key is embedded in this file. */
 const $ = (id) => document.getElementById(id);
-const STORAGE = { key: 'jytd_api_key', watch: 'jytd_watchlist', prefs: 'jytd_indicators' };
+const STORAGE = { key: 'jytd_api_key', watch: 'jytd_watchlist', prefs: 'jytd_indicators', ma: 'jytd_ma_settings', rsi: 'jytd_rsi_settings', drawings: 'jytd_drawings' };
 const DEFAULT_WATCHLIST = ['AAPL','MSFT','NVDA','AMZN','META','SPY'];
 let watchlist = JSON.parse(localStorage.getItem(STORAGE.watch) || 'null') || DEFAULT_WATCHLIST;
 let currentSymbol = 'AAPL';
@@ -9,7 +9,13 @@ let currentDailyBars = [];
 let currentTimeframe = 'daily';
 let priceChart, rsiChart, candleSeries, volumeSeries, rsiSeries;
 let maSeries = {};
+let rsiAverageSeries, rsiOverLine, rsiUnderLine;
 let cachedBars = new Map();
+const DEFAULT_MAS = [{period:10,color:'#f6c85f',type:'sma',visible:true},{period:20,color:'#6fa8ff',type:'sma',visible:true},{period:40,color:'#c792ea',type:'sma',visible:true},{period:50,color:'#ff9f68',type:'sma',visible:false},{period:100,color:'#66d9e8',type:'sma',visible:false},{period:200,color:'#e6edf7',type:'sma',visible:true}];
+let maSettings = JSON.parse(localStorage.getItem(STORAGE.ma)||'null') || DEFAULT_MAS.map(x=>({...x}));
+let rsiSettings = JSON.parse(localStorage.getItem(STORAGE.rsi)||'null') || {length:14,average:14,averageType:'sma',overbought:70,oversold:30};
+let drawingsBySymbol = JSON.parse(localStorage.getItem(STORAGE.drawings)||'{}');
+let activeTool='cursor', pendingPoints=[], currentDrawing=null, undoStack=[], redoStack=[];
 
 const fmt = (n, digits=2) => Number.isFinite(n) ? n.toFixed(digits) : '—';
 const dateStr = (d) => d.toISOString().slice(0,10);
@@ -22,13 +28,16 @@ function initCharts(){
   candleSeries = priceChart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#20c997',downColor:'#ff647c',borderUpColor:'#20c997',borderDownColor:'#ff647c',wickUpColor:'#20c997',wickDownColor:'#ff647c'});
   volumeSeries = priceChart.addSeries(LightweightCharts.HistogramSeries,{priceScaleId:'volume',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
   priceChart.priceScale('volume').applyOptions({scaleMargins:{top:0.82,bottom:0}});
-  for (const [key,color] of Object.entries({ma10:'#f6c85f',ma20:'#6fa8ff',ma40:'#c792ea',ma50:'#ff9f68',ma100:'#66d9e8',ma200:'#e6edf7',bb:'#71839e'})) maSeries[key]=priceChart.addSeries(LightweightCharts.LineSeries,{color,lineWidth:key==='bb'?1:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+  maSettings.forEach((cfg,i)=>{maSeries[i]=priceChart.addSeries(LightweightCharts.LineSeries,{color:cfg.color,lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});});
+  maSeries.bb=priceChart.addSeries(LightweightCharts.LineSeries,{color:'#71839e',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   rsiChart = LightweightCharts.createChart($('rsiChart'),{...common,height:$('rsiChart').clientHeight,rightPriceScale:{borderColor:'#26364d'},timeScale:{visible:false,borderColor:'#26364d'},leftPriceScale:{visible:false}});
   rsiSeries = rsiChart.addSeries(LightweightCharts.LineSeries,{color:'#b58cff',lineWidth:2,priceLineVisible:false,lastValueVisible:true});
-  rsiSeries.createPriceLine({price:70,color:'#9b5965',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'70'});
-  rsiSeries.createPriceLine({price:30,color:'#4e8c7a',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'30'});
+  rsiAverageSeries=rsiChart.addSeries(LightweightCharts.LineSeries,{color:'#f6c85f',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+  rsiOverLine=rsiSeries.createPriceLine({price:rsiSettings.overbought,color:'#9b5965',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:String(rsiSettings.overbought)});
+  rsiUnderLine=rsiSeries.createPriceLine({price:rsiSettings.oversold,color:'#4e8c7a',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:String(rsiSettings.oversold)});
   const resize = () => { priceChart.applyOptions({width:$('priceChart').clientWidth,height:$('priceChart').clientHeight}); rsiChart.applyOptions({width:$('rsiChart').clientWidth,height:$('rsiChart').clientHeight}); };
-  new ResizeObserver(resize).observe($('priceChart')); new ResizeObserver(resize).observe($('rsiChart'));
+  new ResizeObserver(()=>{resize();resizeDrawingCanvas();drawSavedDrawings();}).observe($('priceChart')); new ResizeObserver(resize).observe($('rsiChart'));
+  setupDrawingCanvas();
 }
 
 function sma(values, period){ return values.map((_,i)=> i+1<period ? null : values.slice(i+1-period,i+1).reduce((a,b)=>a+b,0)/period); }
@@ -80,21 +89,51 @@ async function fetchBars(symbol){
 }
 function demoBars(symbol){let seed=[...symbol].reduce((a,c)=>a+c.charCodeAt(0),0),rand=()=>{seed=(seed*9301+49297)%233280;return seed/233280};let p=80+rand()*150;const out=[];for(let i=0;i<520;i++){const d=new Date();d.setDate(d.getDate()-(520-i));if(d.getDay()===0||d.getDay()===6)continue;const change=(rand()-.49)*.045;p=Math.max(3,p*(1+change));const o=p*(1+(rand()-.5)*.018),c=p,h=Math.max(o,c)*(1+rand()*.018),l=Math.min(o,c)*(1-rand()*.018);out.push({time:dateStr(d),open:o,high:h,low:l,close:c,volume:Math.round(1000000+rand()*9000000)});}return out;}
 
+function averageNullable(values,period,type='sma'){const out=Array(values.length).fill(null),valid=[];values.forEach((v,i)=>{if(v!==null&&Number.isFinite(v))valid.push({v,i});});if(valid.length<period)return out;if(type==='ema'){const k=2/(period+1);let prev=valid.slice(0,period).reduce((a,x)=>a+x.v,0)/period;out[valid[period-1].i]=prev;for(let j=period;j<valid.length;j++){prev=valid[j].v*k+prev*(1-k);out[valid[j].i]=prev;}}else{for(let j=period-1;j<valid.length;j++){out[valid[j].i]=valid.slice(j-period+1,j+1).reduce((a,x)=>a+x.v,0)/period;}}return out;}
+
 function renderChart(bars, dailyBars=currentDailyBars){
-  if(!priceChart)return;currentBars=bars;currentDailyBars=dailyBars;const closes=bars.map(x=>x.close),r=rsi(closes),a=atr(bars),adxValues=adx(bars),bb=bollinger(closes);
+  if(!priceChart)return;currentBars=bars;currentDailyBars=dailyBars;const closes=bars.map(x=>x.close),a=atr(bars),adxValues=adx(bars),bb=bollinger(closes);
   candleSeries.setData(bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
   volumeSeries.setData(bars.map(x=>({time:x.time,value:x.volume,color:x.close>=x.open?'#20c99766':'#ff647c66'})));
-  const selected={};document.querySelectorAll('[data-indicator]').forEach(el=>selected[el.dataset.indicator]=el.checked);
-  for(const p of [10,20,40,50,100,200]){const key='ma'+p;maSeries[key].applyOptions({visible:!!selected[key]});maSeries[key].setData(points(sma(closes,p),bars));}
-  maSeries.bb.applyOptions({visible:!!selected.bb});maSeries.bb.setData(points(bb.upper,bars));
-  rsiSeries.setData(points(r,bars));priceChart.timeScale().fitContent();rsiChart.timeScale().fitContent();
+  maSettings.forEach((cfg,i)=>{const values=cfg.type==='ema'?ema(closes,cfg.period):sma(closes,cfg.period);maSeries[i].applyOptions({visible:!!cfg.visible,color:cfg.color});maSeries[i].setData(points(values,bars));});
+  maSeries.bb.applyOptions({visible:$('bbToggle').checked});maSeries.bb.setData(points(bb.upper,bars));
+  const r=rsi(closes,rsiSettings.length),rAvg=averageNullable(r,rsiSettings.average,rsiSettings.averageType);
+  rsiSeries.setData(points(r,bars));rsiAverageSeries.setData(points(rAvg.map((v,i)=>r.slice(0,i+1).filter(x=>x!==null).length>=rsiSettings.average?v:null),bars));
+  $('rsiTitle').textContent=`RSI (${rsiSettings.length}) + ${rsiSettings.averageType.toUpperCase()} (${rsiSettings.average})`;
+  priceChart.timeScale().fitContent();rsiChart.timeScale().fitContent();
   const last=bars.length-1,prev=bars.length-2,change=prev>=0?(bars[last].close/bars[prev].close-1)*100:0;
   $('quoteSymbol').textContent=currentSymbol;$('lastPrice').textContent=fmt(bars[last].close);$('dayChange').textContent=`${change>=0?'+':''}${fmt(change)}% vs prior close`;$('dayChange').style.color=change>=0?'var(--green)':'var(--red)';
-  $('rsiValue').textContent=fmt(r[last],1);const dailyWindow=dailyBars.slice(-252);
+  $('rsiValue').textContent=`RSI ${fmt(r[last],1)} · Avg ${fmt(rAvg[last],1)}`;const dailyWindow=dailyBars.slice(-252);
   $('quickStats').innerHTML=`<div><span>RSI (14)</span><b>${fmt(r[last],1)}</b></div><div><span>ATR (14)</span><b>${fmt(a[last])}</b></div><div><span>ADX (14)</span><b>${fmt(adxValues[last],1)}</b></div><div><span>52W high</span><b>${fmt(Math.max(...dailyWindow.map(x=>x.high)))}</b></div>`;
   $('quoteName').textContent=`${timeframeLabel()[0].toUpperCase()+timeframeLabel().slice(1)} price history`;
   $('chartMessage').textContent=`${bars.length} ${timeframeLabel()} candles · ${bars[0].time} to ${bars[last].time}`;
+  renderMaSummary();resizeDrawingCanvas();drawSavedDrawings();
 }
+function renderMaSummary(){
+  const host=$('maSummary');if(!host)return;host.innerHTML='';
+  maSettings.forEach((cfg,i)=>{const row=document.createElement('label');row.className='ma-summary-item';row.innerHTML=`<input type="checkbox" data-ma-visible="${i}" ${cfg.visible?'checked':''}><span class="ma-color-dot" style="background:${cfg.color}"></span><span>MA ${cfg.period} ${cfg.type.toUpperCase()}</span>`;row.querySelector('input').addEventListener('change',e=>{maSettings[i].visible=e.target.checked;saveMaSettings();if(currentBars.length)renderChart(currentBars,currentDailyBars);});host.appendChild(row);});
+}
+function saveMaSettings(){localStorage.setItem(STORAGE.ma,JSON.stringify(maSettings));}
+function openMaSettings(){const host=$('maSettingsRows');host.innerHTML='';maSettings.forEach((cfg,i)=>{const row=document.createElement('div');row.className='ma-setting-row';row.innerHTML=`<span>MA ${i+1}</span><label><input type="checkbox" data-ma-edit-visible="${i}" ${cfg.visible?'checked':''}> Show</label><input type="number" min="1" max="500" data-ma-period="${i}" value="${cfg.period}" title="Period"><div class="ma-type-color"><select data-ma-type="${i}"><option value="sma" ${cfg.type==='sma'?'selected':''}>SMA</option><option value="ema" ${cfg.type==='ema'?'selected':''}>EMA</option></select><input type="color" data-ma-color="${i}" value="${cfg.color}" aria-label="MA color"></div>`;host.appendChild(row);});$('indicatorDialog').showModal();}
+function applyMaSettings(){maSettings=maSettings.map((cfg,i)=>({period:Math.max(1,Math.min(500,Number(document.querySelector(`[data-ma-period="${i}"]`).value)||cfg.period)),color:document.querySelector(`[data-ma-color="${i}"]`).value,type:document.querySelector(`[data-ma-type="${i}"]`).value,visible:document.querySelector(`[data-ma-edit-visible="${i}"]`).checked}));saveMaSettings();$('indicatorDialog').close();renderMaSummary();if(currentBars.length)renderChart(currentBars,currentDailyBars);}
+function saveRsiSettings(){rsiSettings={length:Math.max(2,Math.min(100,Number($('rsiLengthInput').value)||14)),average:Math.max(1,Math.min(100,Number($('rsiAverageInput').value)||14)),averageType:$('rsiAverageType').value,overbought:Math.max(51,Math.min(99,Number($('rsiOverbought').value)||70)),oversold:Math.max(1,Math.min(49,Number($('rsiOversold').value)||30))};localStorage.setItem(STORAGE.rsi,JSON.stringify(rsiSettings));$('rsiDialog').close();if(rsiChart){if(rsiOverLine)rsiSeries.removePriceLine(rsiOverLine);if(rsiUnderLine)rsiSeries.removePriceLine(rsiUnderLine);rsiOverLine=rsiSeries.createPriceLine({price:rsiSettings.overbought,color:'#9b5965',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:String(rsiSettings.overbought)});rsiUnderLine=rsiSeries.createPriceLine({price:rsiSettings.oversold,color:'#4e8c7a',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:String(rsiSettings.oversold)});}if(currentBars.length)renderChart(currentBars,currentDailyBars);}
+function openRsiSettings(){ $('rsiLengthInput').value=rsiSettings.length;$('rsiAverageInput').value=rsiSettings.average;$('rsiAverageType').value=rsiSettings.averageType;$('rsiOverbought').value=rsiSettings.overbought;$('rsiOversold').value=rsiSettings.oversold;$('rsiDialog').showModal(); }
+function persistDrawings(){drawingsBySymbol[currentSymbol]=drawingsBySymbol[currentSymbol]||[];localStorage.setItem(STORAGE.drawings,JSON.stringify(drawingsBySymbol));}
+function getDrawings(){return drawingsBySymbol[currentSymbol]||[];}
+function setTool(tool){activeTool=tool;pendingPoints=[];currentDrawing=null;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===tool));$('priceChart').classList.toggle('drawing-active',tool!=='cursor');const hint=$('drawingHint');if(hint)hint.textContent=tool==='fib'?'Trend Fib: click A (start), B (end), then C (retracement).':tool==='channel'?'Parallel channel: click two points for baseline, then a third point for channel width.':tool==='cursor'?'Select Cursor to interact with the chart.':`Drawing tool: ${tool}. Click on chart to place points.`;}
+function setupDrawingCanvas(){const canvas=$('drawingCanvas');if(!canvas)return;canvas.addEventListener('pointerdown',onCanvasDown);canvas.addEventListener('pointermove',onCanvasMove);canvas.addEventListener('pointerup',onCanvasUp);canvas.addEventListener('pointercancel',onCanvasUp);priceChart.timeScale().subscribeVisibleTimeRangeChange(()=>drawSavedDrawings());}
+function resizeDrawingCanvas(){const c=$('drawingCanvas');if(!c)return;const r=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;c.width=Math.max(1,Math.floor(r.width*dpr));c.height=Math.max(1,Math.floor(r.height*dpr));const ctx=c.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);drawSavedDrawings();}
+function plotOffset(){const scale=priceChart.timeScale();const paneWidth=typeof scale.width==='function'?scale.width():Math.max(0,$('drawingCanvas').clientWidth-64);return Math.max(0,$('drawingCanvas').clientWidth-paneWidth);}
+function pointFromEvent(e){const rect=$('drawingCanvas').getBoundingClientRect(),x=e.clientX-rect.left-plotOffset(),y=e.clientY-rect.top,time=priceChart.timeScale().coordinateToTime(x),price=candleSeries.coordinateToPrice(y);if(time==null||price==null||!Number.isFinite(price))return null;let t=typeof time==='string'?time:typeof time==='number'?time:`${time.year}-${String(time.month).padStart(2,'0')}-${String(time.day).padStart(2,'0')}`;return {time:t,price};}
+function xy(point){const x=priceChart.timeScale().timeToCoordinate(point.time),y=candleSeries.priceToCoordinate(point.price);return x==null||y==null?null:{x:x+plotOffset(),y};}
+function onCanvasDown(e){if(activeTool==='cursor')return;const p=pointFromEvent(e);if(!p)return;e.preventDefault();$('drawingCanvas').setPointerCapture(e.pointerId);if(activeTool==='freehand'){currentDrawing={type:'freehand',points:[p],color:'#f0c674'};return;}pendingPoints.push(p);const needed=activeTool==='fib'||activeTool==='channel'?3:activeTool==='horizontal'||activeTool==='vertical'?1:2;if(pendingPoints.length>=needed){const d={type:activeTool,points:[...pendingPoints],color:activeTool==='fib'?'#e8bd65':'#69a7ff',levels:[0,0.382,0.618,1,1.272,1.414,1.618,2,2.618]};getDrawings().push(d);persistDrawings();undoStack.push(JSON.stringify(getDrawings()));redoStack=[];pendingPoints=[];drawSavedDrawings();}}
+function onCanvasMove(e){if(!currentDrawing)return;const p=pointFromEvent(e);if(p){currentDrawing.points.push(p);drawSavedDrawings(currentDrawing);}}
+function onCanvasUp(){if(currentDrawing){getDrawings().push(currentDrawing);persistDrawings();undoStack.push(JSON.stringify(getDrawings()));redoStack=[];currentDrawing=null;drawSavedDrawings();}}
+function drawSavedDrawings(preview=null){const canvas=$('drawingCanvas');if(!canvas||!priceChart)return;const ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);const all=[...getDrawings(),...(preview?[preview]:[])];ctx.save();ctx.lineWidth=1.5;ctx.font='11px Inter, sans-serif';for(const d of all){const pts=d.points.map(xy);if(pts.some(x=>!x))continue;ctx.strokeStyle=d.color||'#69a7ff';ctx.fillStyle=d.color||'#69a7ff';ctx.beginPath();if(d.type==='horizontal'){ctx.moveTo(0,pts[0].y);ctx.lineTo(w,pts[0].y);}else if(d.type==='vertical'){ctx.moveTo(pts[0].x,0);ctx.lineTo(pts[0].x,h);}else if(d.type==='ray'||d.type==='extended'||d.type==='trend'){const [a,b]=pts;let x1=a.x,y1=a.y,x2=b.x,y2=b.y;if(d.type==='extended'||d.type==='ray'){const dx=x2-x1,dy=y2-y1;if(Math.abs(dx)>0.001){const left=d.type==='ray'?x1:-w,right=w*2;y1=a.y+(left-x1)*dy/dx;y2=a.y+(right-x1)*dy/dx;x1=left;x2=right;}}ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);}else if(d.type==='rectangle'){ctx.rect(pts[0].x,pts[0].y,pts[1].x-pts[0].x,pts[1].y-pts[0].y);}else if(d.type==='freehand'){ctx.moveTo(pts[0].x,pts[0].y);pts.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));}else if(d.type==='channel'){const [a,b,c]=pts,dx=b.x-a.x,dy=b.y-a.y,dist=((c.x-a.x)*(-dy)+(c.y-a.y)*dx)/(Math.hypot(dx,dy)||1),nx=-dy/(Math.hypot(dx,dy)||1)*dist,ny=dx/(Math.hypot(dx,dy)||1)*dist;ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.moveTo(a.x+nx,a.y+ny);ctx.lineTo(b.x+nx,b.y+ny);ctx.moveTo(a.x,a.y);ctx.lineTo(a.x+nx,a.y+ny);ctx.moveTo(b.x,b.y);ctx.lineTo(b.x+nx,b.y+ny);}else if(d.type==='fib'){const [a,b,c]=d.points,delta=b.price-a.price;d.levels.forEach(level=>{const target=c.price+delta*level,y=candleSeries.priceToCoordinate(target);if(y==null)return;ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.fillText(`${level.toFixed(3)}  ${fmt(target)}`,8,y-4);});}ctx.stroke();if(d.type==='rectangle')ctx.fillStyle='rgba(105,167,255,.08)',ctx.fill();}ctx.restore();}
+function undoDrawing(){const a=getDrawings();if(!a.length)return;const item=a.pop();redoStack.push(item);persistDrawings();drawSavedDrawings();}
+function redoDrawing(){const item=redoStack.pop();if(!item)return;getDrawings().push(item);persistDrawings();drawSavedDrawings();}
+function clearDrawings(){if(!getDrawings().length)return;if(!confirm(`Delete all drawings for ${currentSymbol}?`))return;drawingsBySymbol[currentSymbol]=[];persistDrawings();drawSavedDrawings();}
+
 async function loadSymbol(symbol){symbol=symbol.trim().toUpperCase();if(!/^[A-Z0-9.\-]{1,20}$/.test(symbol)){alert('Enter a valid ticker symbol.');return;}currentSymbol=symbol;$('symbolInput').value=symbol;$('quoteSymbol').textContent=symbol;$('chartMessage').textContent=`Loading ${timeframeLabel()} candles…`;$('loadBtn').disabled=true;
   try{const dailyBars=await fetchBars(symbol);cachedBars.set(symbol,dailyBars);const bars=aggregateBars(dailyBars,currentTimeframe);renderChart(bars,dailyBars);$('connectionStatus').textContent=localStorage.getItem(STORAGE.key)?'Twelve Data connected':'Demo data';$('connectionStatus').style.color=localStorage.getItem(STORAGE.key)?'var(--green)':'var(--gold)';renderWatchlist();}
   catch(err){$('chartMessage').textContent=`Data error: ${err.message}`;$('connectionStatus').textContent='Data error';console.error(err);}
@@ -105,10 +144,10 @@ async function scanWatchlist(){const body=$('screenerBody');body.innerHTML='<tr>
 
 $('loadBtn').addEventListener('click',()=>loadSymbol($('symbolInput').value));$('symbolInput').addEventListener('keydown',e=>{if(e.key==='Enter')loadSymbol($('symbolInput').value)});
 $('addSymbolBtn').addEventListener('click',()=>{const s=prompt('Ticker to add (example: AMD)');if(!s)return;const sym=s.trim().toUpperCase();if(!/^[A-Z0-9.\-]{1,20}$/.test(sym))return alert('Invalid ticker.');if(!watchlist.includes(sym))watchlist.push(sym);renderWatchlist();});
-$('scanBtn').addEventListener('click',scanWatchlist);document.querySelectorAll('[data-indicator]').forEach(el=>el.addEventListener('change',()=>{if(currentBars.length)renderChart(currentBars,currentDailyBars)}));
+$('scanBtn').addEventListener('click',scanWatchlist);$('indicatorSettingsBtn').addEventListener('click',openMaSettings);$('saveMaBtn').addEventListener('click',applyMaSettings);$('resetMaBtn').addEventListener('click',()=>{maSettings=DEFAULT_MAS.map(x=>({...x}));openMaSettings();});$('bbToggle').addEventListener('change',()=>{if(currentBars.length)renderChart(currentBars,currentDailyBars)});$('rsiSettingsBtn').addEventListener('click',openRsiSettings);$('saveRsiBtn').addEventListener('click',saveRsiSettings);document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));$('undoDrawingBtn').addEventListener('click',undoDrawing);$('redoDrawingBtn').addEventListener('click',redoDrawing);$('clearDrawingsBtn').addEventListener('click',clearDrawings);
 $('settingsBtn').addEventListener('click',()=>{$('apiKeyInput').value=localStorage.getItem(STORAGE.key)||'';$('settingsDialog').showModal();});
 $('saveKeyBtn').addEventListener('click',()=>{const k=$('apiKeyInput').value.trim();if(!k)return alert('Paste your API key first.');localStorage.setItem(STORAGE.key,k);$('settingsDialog').close();loadSymbol(currentSymbol);});
 $('clearKeyBtn').addEventListener('click',()=>{localStorage.removeItem(STORAGE.key);$('apiKeyInput').value='';$('settingsDialog').close();loadSymbol(currentSymbol);});
 $('rangeSelect').addEventListener('change',()=>loadSymbol(currentSymbol));
 $('timeframeSelect').addEventListener('change',()=>{currentTimeframe=$('timeframeSelect').value;if(currentDailyBars.length){renderChart(aggregateBars(currentDailyBars,currentTimeframe),currentDailyBars);renderWatchlist();}else loadSymbol(currentSymbol);});
-initCharts();renderWatchlist();loadSymbol(currentSymbol);
+initCharts();renderMaSummary();renderWatchlist();loadSymbol(currentSymbol);

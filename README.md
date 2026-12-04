@@ -5,6 +5,7 @@ A free, static, browser-based personal stock charting and screening starter for 
 ## Features in this starter
 
 - Daily OHLCV candlestick chart
+- History requests sized for approximately 1 year (260), 2 years (520), 5 years (1,300), or maximum available (up to 5,000) daily bars
 - Moving averages: 10, 20, 40, 50, 100, 200
 - Bollinger upper band overlay
 - RSI(14), ATR(14), ADX(14) calculated locally
@@ -86,3 +87,14 @@ jy-trading-terminal/
 ## License and attribution
 
 The application code in this repository is provided under the MIT License. TradingView Lightweight Charts is a separate library under Apache License 2.0 and requires its attribution notice/link as specified by its license. Market data remains subject to Twelve Data and exchange terms.
+
+
+## v0.4 - Custom indicators and drawing tools
+
+- Six configurable moving averages: period, SMA/EMA type, visibility and color.
+- RSI length, average length/type, and overbought/oversold levels.
+- Manual three-anchor Trend-Based Fibonacci Extension (A, B, C).
+- Drawing tools: trend line, horizontal line, horizontal ray, vertical line, extended line, rectangle, parallel channel and freehand.
+- Drawings are stored locally per symbol in the browser. Indicator preferences are also browser-local.
+
+Drawing workflow: choose a tool, then click the required point(s) on the price chart. Trend Fib requires three clicks: A (start), B (end of impulse), C (retracement). Use Cursor to return to normal chart interaction. Drawing tools are a lightweight first implementation; object selection/editing and advanced snapping are not yet included.
