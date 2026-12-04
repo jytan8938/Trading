@@ -17,7 +17,8 @@
     <section class="toolbar panel">
       <div class="symbol-entry"><label for="symbolInput">Symbol</label><input id="symbolInput" value="AAPL" maxlength="20" autocomplete="off"/><button id="loadBtn" class="btn primary">Load chart</button></div>
       <div class="range-entry"><label for="rangeSelect">History</label><select id="rangeSelect"><option value="365">1 year</option><option value="730">2 years</option><option value="1825" selected>5 years</option><option value="max">Maximum available</option></select></div>
-      <div class="toolbar-note">Daily candles · US equities · End-of-day / provider-dependent data</div>
+      <div class="range-entry"><label for="timeframeSelect">Timeframe</label><select id="timeframeSelect"><option value="daily" selected>Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></div>
+      <div class="toolbar-note">US equities · End-of-day / provider-dependent data</div>
     </section>
 
     <section class="workspace">

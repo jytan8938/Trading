@@ -5,6 +5,8 @@ const DEFAULT_WATCHLIST = ['AAPL','MSFT','NVDA','AMZN','META','SPY'];
 let watchlist = JSON.parse(localStorage.getItem(STORAGE.watch) || 'null') || DEFAULT_WATCHLIST;
 let currentSymbol = 'AAPL';
 let currentBars = [];
+let currentDailyBars = [];
+let currentTimeframe = 'daily';
 let priceChart, rsiChart, candleSeries, volumeSeries, rsiSeries;
 let maSeries = {};
 let cachedBars = new Map();
@@ -37,6 +39,34 @@ function adx(bars, period=14){const n=bars.length, tr=[],pdm=[],mdm=[];for(let i
 function bollinger(values,period=20,mult=2){const mid=sma(values,period),upper=[],lower=[];for(let i=0;i<values.length;i++){if(mid[i]===null){upper.push(null);lower.push(null);continue;}const a=values.slice(i-period+1,i+1),sd=Math.sqrt(a.reduce((s,x)=>s+(x-mid[i])**2,0)/period);upper.push(mid[i]+mult*sd);lower.push(mid[i]-mult*sd);}return {mid,upper,lower};}
 function points(values,bars){return values.map((v,i)=>v===null||!Number.isFinite(v)?null:{time:bars[i].time,value:Number(v)}).filter(Boolean);}
 
+function aggregateBars(dailyBars, timeframe){
+  if(timeframe==='daily') return dailyBars;
+  const groups = new Map();
+  for(const bar of dailyBars){
+    const d = new Date(`${bar.time}T00:00:00Z`);
+    let key;
+    if(timeframe==='monthly'){
+      key = `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`;
+    } else {
+      // ISO-week grouping: move the UTC date back to its Monday.
+      const monday = new Date(d);
+      const day = (monday.getUTCDay()+6)%7;
+      monday.setUTCDate(monday.getUTCDate()-day);
+      key = dateStr(monday);
+    }
+    if(!groups.has(key)) groups.set(key, {time:bar.time,open:bar.open,high:bar.high,low:bar.low,close:bar.close,volume:bar.volume||0});
+    else {
+      const g=groups.get(key);
+      g.high=Math.max(g.high,bar.high);
+      g.low=Math.min(g.low,bar.low);
+      g.close=bar.close;
+      g.volume+=(bar.volume||0);
+    }
+  }
+  return [...groups.values()];
+}
+function timeframeLabel(){ return currentTimeframe==='weekly'?'weekly':currentTimeframe==='monthly'?'monthly':'daily'; }
+
 async function fetchBars(symbol){
   const key=localStorage.getItem(STORAGE.key);
   if(!key) return demoBars(symbol);
@@ -50,8 +80,8 @@ async function fetchBars(symbol){
 }
 function demoBars(symbol){let seed=[...symbol].reduce((a,c)=>a+c.charCodeAt(0),0),rand=()=>{seed=(seed*9301+49297)%233280;return seed/233280};let p=80+rand()*150;const out=[];for(let i=0;i<520;i++){const d=new Date();d.setDate(d.getDate()-(520-i));if(d.getDay()===0||d.getDay()===6)continue;const change=(rand()-.49)*.045;p=Math.max(3,p*(1+change));const o=p*(1+(rand()-.5)*.018),c=p,h=Math.max(o,c)*(1+rand()*.018),l=Math.min(o,c)*(1-rand()*.018);out.push({time:dateStr(d),open:o,high:h,low:l,close:c,volume:Math.round(1000000+rand()*9000000)});}return out;}
 
-function renderChart(bars){
-  if(!priceChart)return;currentBars=bars;const closes=bars.map(x=>x.close),r=rsi(closes),a=atr(bars),adxValues=adx(bars),bb=bollinger(closes);
+function renderChart(bars, dailyBars=currentDailyBars){
+  if(!priceChart)return;currentBars=bars;currentDailyBars=dailyBars;const closes=bars.map(x=>x.close),r=rsi(closes),a=atr(bars),adxValues=adx(bars),bb=bollinger(closes);
   candleSeries.setData(bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
   volumeSeries.setData(bars.map(x=>({time:x.time,value:x.volume,color:x.close>=x.open?'#20c99766':'#ff647c66'})));
   const selected={};document.querySelectorAll('[data-indicator]').forEach(el=>selected[el.dataset.indicator]=el.checked);
@@ -60,22 +90,25 @@ function renderChart(bars){
   rsiSeries.setData(points(r,bars));priceChart.timeScale().fitContent();rsiChart.timeScale().fitContent();
   const last=bars.length-1,prev=bars.length-2,change=prev>=0?(bars[last].close/bars[prev].close-1)*100:0;
   $('quoteSymbol').textContent=currentSymbol;$('lastPrice').textContent=fmt(bars[last].close);$('dayChange').textContent=`${change>=0?'+':''}${fmt(change)}% vs prior close`;$('dayChange').style.color=change>=0?'var(--green)':'var(--red)';
-  $('rsiValue').textContent=fmt(r[last],1);$('quickStats').innerHTML=`<div><span>RSI (14)</span><b>${fmt(r[last],1)}</b></div><div><span>ATR (14)</span><b>${fmt(a[last])}</b></div><div><span>ADX (14)</span><b>${fmt(adxValues[last],1)}</b></div><div><span>52W high</span><b>${fmt(Math.max(...bars.slice(-252).map(x=>x.high)))}</b></div>`;
-  $('chartMessage').textContent=`${bars.length} daily candles · ${bars[0].time} to ${bars[last].time}`;
+  $('rsiValue').textContent=fmt(r[last],1);const dailyWindow=dailyBars.slice(-252);
+  $('quickStats').innerHTML=`<div><span>RSI (14)</span><b>${fmt(r[last],1)}</b></div><div><span>ATR (14)</span><b>${fmt(a[last])}</b></div><div><span>ADX (14)</span><b>${fmt(adxValues[last],1)}</b></div><div><span>52W high</span><b>${fmt(Math.max(...dailyWindow.map(x=>x.high)))}</b></div>`;
+  $('quoteName').textContent=`${timeframeLabel()[0].toUpperCase()+timeframeLabel().slice(1)} price history`;
+  $('chartMessage').textContent=`${bars.length} ${timeframeLabel()} candles · ${bars[0].time} to ${bars[last].time}`;
 }
-async function loadSymbol(symbol){symbol=symbol.trim().toUpperCase();if(!/^[A-Z0-9.\-]{1,20}$/.test(symbol)){alert('Enter a valid ticker symbol.');return;}currentSymbol=symbol;$('symbolInput').value=symbol;$('quoteSymbol').textContent=symbol;$('chartMessage').textContent='Loading daily candles…';$('loadBtn').disabled=true;
-  try{const bars=await fetchBars(symbol);cachedBars.set(symbol,bars);renderChart(bars);$('connectionStatus').textContent=localStorage.getItem(STORAGE.key)?'Twelve Data connected':'Demo data';$('connectionStatus').style.color=localStorage.getItem(STORAGE.key)?'var(--green)':'var(--gold)';renderWatchlist();}
+async function loadSymbol(symbol){symbol=symbol.trim().toUpperCase();if(!/^[A-Z0-9.\-]{1,20}$/.test(symbol)){alert('Enter a valid ticker symbol.');return;}currentSymbol=symbol;$('symbolInput').value=symbol;$('quoteSymbol').textContent=symbol;$('chartMessage').textContent=`Loading ${timeframeLabel()} candles…`;$('loadBtn').disabled=true;
+  try{const dailyBars=await fetchBars(symbol);cachedBars.set(symbol,dailyBars);const bars=aggregateBars(dailyBars,currentTimeframe);renderChart(bars,dailyBars);$('connectionStatus').textContent=localStorage.getItem(STORAGE.key)?'Twelve Data connected':'Demo data';$('connectionStatus').style.color=localStorage.getItem(STORAGE.key)?'var(--green)':'var(--gold)';renderWatchlist();}
   catch(err){$('chartMessage').textContent=`Data error: ${err.message}`;$('connectionStatus').textContent='Data error';console.error(err);}
   finally{$('loadBtn').disabled=false;}}
-function renderWatchlist(){ $('watchlist').innerHTML='';watchlist.forEach(sym=>{const b=document.createElement('button');b.className='watch-item'+(sym===currentSymbol?' active':'');b.innerHTML=`<span>${sym}</span><span>Daily</span>`;b.onclick=()=>loadSymbol(sym);$('watchlist').appendChild(b);});localStorage.setItem(STORAGE.watch,JSON.stringify(watchlist));}
+function renderWatchlist(){ $('watchlist').innerHTML='';watchlist.forEach(sym=>{const b=document.createElement('button');b.className='watch-item'+(sym===currentSymbol?' active':'');b.innerHTML=`<span>${sym}</span><span>${timeframeLabel()[0].toUpperCase()+timeframeLabel().slice(1)}</span>`;b.onclick=()=>loadSymbol(sym);$('watchlist').appendChild(b);});localStorage.setItem(STORAGE.watch,JSON.stringify(watchlist));}
 async function scanWatchlist(){const body=$('screenerBody');body.innerHTML='<tr><td colspan="7" class="empty">Scanning…</td></tr>';const rows=[];for(const sym of watchlist){try{const bars=cachedBars.get(sym)||await fetchBars(sym);cachedBars.set(sym,bars);const c=bars.map(x=>x.close),last=bars.length-1,rv=rsi(c)[last],av=adx(bars)[last],ma40=sma(c,40)[last],high=Math.max(...bars.slice(-252).map(x=>x.high)),dist=(bars[last].close/high-1)*100;let label='Neutral',cls='neutral';if(Number.isFinite(rv)&&rv<71&&bars[last].close>ma40&&dist>-5){label='Trend watch';cls='watch';}if(Number.isFinite(rv)&&rv<71&&bars[last].close>ma40&&dist>-1){label='Breakout watch';cls='bull';}rows.push(`<tr><td>${sym}</td><td>${fmt(bars[last].close)}</td><td>${fmt(rv,1)}</td><td>${fmt(av,1)}</td><td>${fmt(ma40)}</td><td>${fmt(dist,1)}%</td><td><span class="signal ${cls}">${label}</span></td></tr>`);}catch(e){rows.push(`<tr><td>${sym}</td><td colspan="6" class="muted">${e.message}</td></tr>`);}}
  body.innerHTML=rows.join('')||'<tr><td colspan="7" class="empty">No symbols in watchlist.</td></tr>';}
 
 $('loadBtn').addEventListener('click',()=>loadSymbol($('symbolInput').value));$('symbolInput').addEventListener('keydown',e=>{if(e.key==='Enter')loadSymbol($('symbolInput').value)});
 $('addSymbolBtn').addEventListener('click',()=>{const s=prompt('Ticker to add (example: AMD)');if(!s)return;const sym=s.trim().toUpperCase();if(!/^[A-Z0-9.\-]{1,20}$/.test(sym))return alert('Invalid ticker.');if(!watchlist.includes(sym))watchlist.push(sym);renderWatchlist();});
-$('scanBtn').addEventListener('click',scanWatchlist);document.querySelectorAll('[data-indicator]').forEach(el=>el.addEventListener('change',()=>{if(currentBars.length)renderChart(currentBars)}));
+$('scanBtn').addEventListener('click',scanWatchlist);document.querySelectorAll('[data-indicator]').forEach(el=>el.addEventListener('change',()=>{if(currentBars.length)renderChart(currentBars,currentDailyBars)}));
 $('settingsBtn').addEventListener('click',()=>{$('apiKeyInput').value=localStorage.getItem(STORAGE.key)||'';$('settingsDialog').showModal();});
 $('saveKeyBtn').addEventListener('click',()=>{const k=$('apiKeyInput').value.trim();if(!k)return alert('Paste your API key first.');localStorage.setItem(STORAGE.key,k);$('settingsDialog').close();loadSymbol(currentSymbol);});
 $('clearKeyBtn').addEventListener('click',()=>{localStorage.removeItem(STORAGE.key);$('apiKeyInput').value='';$('settingsDialog').close();loadSymbol(currentSymbol);});
 $('rangeSelect').addEventListener('change',()=>loadSymbol(currentSymbol));
+$('timeframeSelect').addEventListener('change',()=>{currentTimeframe=$('timeframeSelect').value;if(currentDailyBars.length){renderChart(aggregateBars(currentDailyBars,currentTimeframe),currentDailyBars);renderWatchlist();}else loadSymbol(currentSymbol);});
 initCharts();renderWatchlist();loadSymbol(currentSymbol);
