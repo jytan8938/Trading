@@ -40,7 +40,10 @@ function points(values,bars){return values.map((v,i)=>v===null||!Number.isFinite
 async function fetchBars(symbol){
   const key=localStorage.getItem(STORAGE.key);
   if(!key) return demoBars(symbol);
-  const outputsize=$('rangeSelect').value==='max'?5000:Number($('rangeSelect').value)>730?500:Math.min(500,Number($('rangeSelect').value)+30);
+  // Approximate trading-day counts for each selected history window.
+  // Twelve Data supports up to 5,000 data points per time_series request.
+  const rangeValue=$('rangeSelect').value;
+  const outputsize=rangeValue==='max'?5000:({365:260,730:520,1825:1300}[Number(rangeValue)]||1300);
   const url=new URL('https://api.twelvedata.com/time_series');url.searchParams.set('symbol',symbol);url.searchParams.set('interval','1day');url.searchParams.set('outputsize',String(outputsize));url.searchParams.set('order','ASC');url.searchParams.set('apikey',key);
   const response=await fetch(url);if(!response.ok)throw new Error(`HTTP ${response.status}`);const json=await response.json();if(json.status==='error'||json.code)throw new Error(json.message||'Provider API error');if(!json.values)throw new Error('No candle data returned. Check symbol, API access and plan.');
   return json.values.map(x=>({time:x.datetime,open:+x.open,high:+x.high,low:+x.low,close:+x.close,volume:+(x.volume||0)})).filter(x=>[x.open,x.high,x.low,x.close].every(Number.isFinite));
